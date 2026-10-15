@@ -14,8 +14,8 @@
 //! left alone.
 
 use super::{Block, Decoded, Grammar, Probe, ScanMode, find_ci};
-use crate::repair::json::recover_object;
-use crate::types::{CallSource, ParseOptions, ParsedToolCall};
+use crate::repair::json::recover_object_tracked;
+use crate::types::{CallSource, ParseOptions, ParsedToolCall, Termination};
 
 /// The Harmony grammar.
 #[derive(Debug)]
@@ -60,14 +60,18 @@ impl Grammar for Harmony {
                 if mode == ScanMode::Stream {
                     return Probe::Pending { start };
                 }
-                // Batch: the payload runs to the end of the text.
-                return found(start, text.len(), &name, after);
+                // Batch: the payload runs to the end of the text. The model
+                // may simply have omitted `<|call|>` — or been cut off
+                // before writing it; the call carries which, so a host that
+                // also saw an output-limit stop can refuse it.
+                return found(start, text.len(), &name, after, PayloadEnd::EndOfText);
             };
             return found(
                 start,
                 payload_start + term_end,
                 &name,
                 &after[..payload_end],
+                PayloadEnd::Terminator,
             );
         }
         Probe::None
@@ -95,20 +99,38 @@ fn absorb_start_prefix(text: &str, idx: usize) -> usize {
     }
 }
 
+/// What ended a call's `<|message|>` payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PayloadEnd {
+    /// One of [`TERMINATORS`].
+    Terminator,
+    /// The end of the text, in batch mode.
+    EndOfText,
+}
+
 /// A blank payload is a no-argument call (`{}`); a payload that is present
 /// but cannot be recovered into an object is `Malformed`, never `{}`.
-fn found(start: usize, end: usize, name: &str, payload: &str) -> Probe {
-    let arguments = if payload.trim().is_empty() {
-        Some(serde_json::json!({}))
+fn found(start: usize, end: usize, name: &str, payload: &str, payload_end: PayloadEnd) -> Probe {
+    let recovered = if payload.trim().is_empty() {
+        Some((serde_json::json!({}), false))
     } else {
-        recover_object(payload)
+        recover_object_tracked(payload)
+            .map(|recovered| (recovered.value, recovered.closers_balanced))
     };
-    let decoded = match arguments {
-        Some(arguments) => Decoded::Calls(vec![ParsedToolCall::new(
-            name,
-            arguments,
-            CallSource::Harmony,
-        )]),
+    let decoded = match recovered {
+        Some((arguments, closers_balanced)) => {
+            // End-of-text is the stronger evidence of a cut and subsumes the
+            // closers it left open, so it wins when both apply.
+            let termination = match payload_end {
+                PayloadEnd::EndOfText => Termination::EndOfText,
+                PayloadEnd::Terminator if closers_balanced => Termination::ClosersBalanced,
+                PayloadEnd::Terminator => Termination::Terminated,
+            };
+            Decoded::Calls(vec![
+                ParsedToolCall::new(name, arguments, CallSource::Harmony)
+                    .with_termination(termination),
+            ])
+        }
         None => Decoded::Malformed {
             body_chars: payload.chars().count(),
         },
