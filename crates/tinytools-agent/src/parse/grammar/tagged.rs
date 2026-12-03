@@ -378,7 +378,7 @@ impl Tagged {
                 return Probe::Found(Block {
                     start: opener.start,
                     end,
-                    decoded: Decoded::Calls(calls),
+                    decoded: Decoded::Calls(mark_end_of_text(calls)),
                 });
             }
         }
@@ -407,6 +407,10 @@ impl Tagged {
 /// Recovers JSON argument objects followed by `DeepSeek`'s name parameter.
 /// JSON boundaries are found before scanning markup, so tag-like text inside
 /// string arguments cannot be mistaken for DSML framing.
+///
+/// The calls are [`Termination::EndOfText`] unless the group's own closer
+/// (`</｜DSML｜calls>`) follows them: that marker proves the model finished
+/// writing them, even though the `<tool_call>` opener was never closed.
 fn recover_dsml_calls(after: &str) -> (Vec<ParsedToolCall>, usize) {
     let Some(re) = DSML_NAME_PARAMETER_RE.as_ref() else {
         return (Vec::new(), 0);
@@ -445,12 +449,13 @@ fn recover_dsml_calls(after: &str) -> (Vec<ParsedToolCall>, usize) {
         };
         cursor = json_end + name_match.get(0).map_or(0, |m| m.end());
     }
-    let end = if calls.is_empty() {
-        0
-    } else {
-        find_re(&DSML_CALLS_CLOSE_RE, &after[cursor..]).map_or(cursor, |(_, end)| cursor + end)
-    };
-    (calls, end)
+    if calls.is_empty() {
+        return (calls, 0);
+    }
+    match find_re(&DSML_CALLS_CLOSE_RE, &after[cursor..]) {
+        Some((_, close_end)) => (calls, cursor + close_end),
+        None => (mark_end_of_text(calls), cursor),
+    }
 }
 
 /// Whether a tag-family marker is a closer (`</tool_call>`, `<|/tool_call|>`).
@@ -745,6 +750,15 @@ pub(crate) fn decode_body(body: &str, options: &ParseOptions<'_>) -> Vec<ParsedT
     }
 
     super::glm::parse_lines(body)
+}
+
+/// Marks every call as [`Termination::EndOfText`]: the block they were
+/// recovered from was never closed.
+fn mark_end_of_text(calls: Vec<ParsedToolCall>) -> Vec<ParsedToolCall> {
+    calls
+        .into_iter()
+        .map(|call| call.with_termination(Termination::EndOfText))
+        .collect()
 }
 
 /// Marks every call as [`Termination::ClosersBalanced`] when the body they

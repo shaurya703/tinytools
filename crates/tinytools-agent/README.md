@@ -51,10 +51,11 @@ bounded because the alternative is a phantom call:
 - names are repaired only to a **unique** offered tool, never invented;
 - a fenced code block with a language is an example, not a call;
 - an open string in truncated JSON is never closed by guessing;
-- a call whose block ran to end-of-text with no terminator (Harmony in batch
-  mode), or whose arguments only parsed once missing `}` / `]` were appended,
-  says so in `ParsedToolCall::termination` — `may_be_truncated()` — so a host
-  that saw an output-limit stop can refuse exactly those calls;
+- a call whose block ran to end-of-text with no terminator (Harmony and an
+  unclosed `<tool_call>` in batch mode), or whose arguments only parsed once
+  missing `}` / `]` were appended, says so in
+  `ParsedToolCall::termination` — `may_be_truncated()` — so a host that saw an
+  output-limit stop can refuse exactly those calls;
 - this crate never mints call ids.
 
 Diagnostics carry lengths and names, never model output.

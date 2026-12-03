@@ -913,3 +913,45 @@ fn sentinel_body_recovery_reports_balanced_closers() {
     let (_, balanced) = recover_sentinel_body(r"echo{a:1}").expect("recovers");
     assert!(!balanced);
 }
+
+#[test]
+fn an_unclosed_tag_recovered_from_its_json_is_flagged_as_end_of_text() {
+    // An inline name and a wrapped one take different recovery branches.
+    for response in [
+        r#"<tool_call>{"name":"echo","arguments":{"a":1}}"#,
+        r#"<tool_call>{"function":{"name":"echo","arguments":{"a":1}}}"#,
+    ] {
+        let (_, calls) = parse(response);
+        assert_eq!(calls.len(), 1, "{response}");
+        assert_eq!(calls[0].arguments, serde_json::json!({ "a": 1 }));
+        assert_eq!(calls[0].termination, Termination::EndOfText, "{response}");
+        assert!(calls[0].may_be_truncated());
+    }
+}
+
+#[test]
+fn an_unclosed_tag_held_while_streaming_is_flagged_on_flush() {
+    let mut s = crate::stream::StreamScrubber::new();
+    let held = s.feed(r#"<tool_call>{"name":"echo","arguments":{"a":1}}"#);
+    assert!(held.calls.is_empty(), "no closer yet: {held:?}");
+    let flushed = s.flush();
+    assert_eq!(flushed.calls.len(), 1);
+    assert_eq!(flushed.calls[0].termination, Termination::EndOfText);
+}
+
+#[test]
+fn recovered_dsml_calls_are_flagged_only_without_the_group_closer() {
+    let cut = concat!(
+        r#"<tool_call>{"arguments":{"command":"ls"}}"#,
+        "</｜DSML｜ parameter>\n",
+        "<｜DSML｜ parameter name=\"name\":\"shell\"}</｜DSML｜ parameter>\n",
+    );
+    let (_, calls) = parse(cut);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].name, "shell");
+    assert_eq!(calls[0].termination, Termination::EndOfText);
+
+    let (_, calls) = parse(&format!("{cut}</｜DSML｜ invoke>\n</｜DSML｜ calls>"));
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].termination, Termination::Terminated);
+}

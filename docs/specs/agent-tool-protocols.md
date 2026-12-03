@@ -60,7 +60,8 @@ carry calls.
 keep their signatures. `ParsedToolCall` gained a `source: CallSource` field
 and a `new` / `native` constructor; construct it through those. It later
 gained `termination: Termination` (`Terminated` from both constructors,
-`EndOfText` for a Harmony payload read to the end of the text, and
+`EndOfText` for a Harmony payload read to the end of the text or a call
+recovered from a `<tool_call>` block that was never closed, and
 `ClosersBalanced` when the JSON repair ladder had to append the closers the
 arguments were missing) with a `may_be_truncated()` accessor, so a host can
 refuse exactly the calls an output-limit stop may have cut off.

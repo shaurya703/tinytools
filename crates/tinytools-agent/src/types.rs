@@ -61,7 +61,9 @@ pub enum Termination {
     /// value), and its arguments needed no closers appended.
     #[default]
     Terminated,
-    /// The block ran to the end of the text with no closing marker.
+    /// The text ended with no closing marker for the block. A `<tool_call>`
+    /// recovered at its JSON boundary counts: the text that follows it is
+    /// narrative, but the block itself was never closed.
     EndOfText,
     /// The block was terminated, but its arguments only parsed once the
     /// repair ladder appended the `}` / `]` they were missing.
